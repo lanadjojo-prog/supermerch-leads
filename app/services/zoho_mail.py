@@ -311,6 +311,32 @@ def send_email(db: Session, to_address: str, subject: str, content: str,
         raise RuntimeError(f"Zoho Mail fout: {status.get('description') or payload}")
     return payload
 
+
+def _format_draft_copy(content: str) -> str:
+    """Keep outreach readable and let the branded footer supply the only signoff."""
+    clean = normalize_sender_identity(content).replace("\r\n", "\n").replace("\r", "\n").strip()
+    clean = re.sub(
+        r"\s*Met vriendelijke groet(?:\s*/\s*Kind regards)?[,]?\s*Chris(?:\s*\|\s*Supermerch)?[.!]?\s*$",
+        "", clean, flags=re.IGNORECASE,
+    ).strip()
+    if not clean:
+        raise ValueError("Concept mist inhoud na het verwijderen van de afsluiting.")
+    if "\n" in clean:
+        return clean
+
+    greeting = re.match(r"^((?:Beste|Goedendag|Hallo)\s+[^,\n]{1,120},)\s*", clean, re.IGNORECASE)
+    if not greeting:
+        return clean
+    rest = clean[greeting.end():].strip()
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Þ])", rest)
+    if len(sentences) >= 3:
+        paragraphs = [greeting.group(1), sentences[0], " ".join(sentences[1:-1]), sentences[-1]]
+    else:
+        paragraphs = [greeting.group(1), rest]
+    return "\n\n".join(part for part in paragraphs if part)
+
+
+
 def save_draft(db: Session, *, to_address: str, subject: str, content: str) -> dict:
     """Save to Zoho's Drafts folder. IMPORTANT: never send the message.
 
@@ -328,7 +354,7 @@ def save_draft(db: Session, *, to_address: str, subject: str, content: str) -> d
         "fromAddress": row.email_address,
         "toAddress": to_address,
         "subject": normalize_sender_identity(subject),
-        "content": _to_html_email(normalize_sender_identity(content)) + _signature_html(),
+        "content": _to_html_email(_format_draft_copy(content)) + _signature_html(),
         "mailFormat": "html",
     }
     access_token = refresh_access_token(_decrypt(row.refresh_token_encrypted))
